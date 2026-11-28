@@ -4,6 +4,7 @@ class ApiAuth
     public static function authenticate(): array
     {
         $token = self::bearerToken();
+
         if ($token === null) {
             self::fail(401, 'Token API tidak ditemukan. Kirim header: Authorization: Bearer <token>.');
         }
@@ -26,19 +27,21 @@ class ApiAuth
         }
 
         $context = [
-            'token_id'   => (int) $row['token_id'],
-            'token_name' => (string) $row['token_name'],
-            'abilities'  => $abilities,
-            'expires_at' => $row['expires_at'],
-            'user'       => [
+            'token_id'     => (int) $row['token_id'],
+            'token_name'   => (string) ($row['token_name'] ?? 'default'),
+            'abilities'    => $abilities,
+            'expires_at'   => $row['expires_at'] ?? null,
+            'last_used_at' => $row['last_used_at'] ?? null,
+            'user'         => [
                 'id'        => (int) $row['id'],
                 'username'  => (string) $row['username'],
-                'full_name' => $row['full_name'],
+                'full_name' => $row['full_name'] ?? null,
                 'role'      => (string) $row['role'],
             ],
         ];
 
         $GLOBALS['api_context'] = $context;
+
         return $context;
     }
 
@@ -54,8 +57,9 @@ class ApiAuth
         }
 
         $abilities = $context['abilities'] ?? null;
+
         if ($abilities === null) {
-            return true; // semua izin role
+            return true;
         }
 
         foreach ($abilities as $ability) {
@@ -69,5 +73,42 @@ class ApiAuth
         }
 
         return false;
+    }
+
+    public static function requirePermission(string $permission): void
+    {
+        if (!self::can($permission)) {
+            self::fail(403, 'Token ini tidak memiliki izin "' . $permission . '".');
+        }
+    }
+
+    public static function bearerToken(): ?string
+    {
+        $header = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
+
+        if ($header === '' && function_exists('getallheaders')) {
+            foreach (getallheaders() as $name => $value) {
+                if (strtolower((string) $name) === 'authorization') {
+                    $header = (string) $value;
+                    break;
+                }
+            }
+        }
+
+        if (preg_match('/^Bearer\s+(.+)$/i', trim($header), $matches)) {
+            return trim($matches[1]);
+        }
+
+        return null;
+    }
+
+    public static function fail(int $status, string $message): void
+    {
+        ApiResponse::error(
+            $status,
+            $message,
+            [],
+            $status === 401 ? ['WWW-Authenticate' => 'Bearer realm="inventory-api"'] : []
+        );
     }
 }

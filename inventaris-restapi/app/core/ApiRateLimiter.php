@@ -1,9 +1,25 @@
 <?php
 final class ApiRateLimiter
 {
+    private static string $directory = '';
+
+    public static function setDirectory(string $directory): void
+    {
+        self::$directory = rtrim($directory, '/');
+    }
+
+    public static function directory(): string
+    {
+        if (self::$directory === '') {
+            self::$directory = rtrim(API_RATE_LIMIT_DIR, '/');
+        }
+        return self::$directory;
+    }
+
     public static function consume(string $key, int $limit, int $window): array
     {
         $now = time();
+
         if ($limit <= 0 || $window <= 0) {
             return ['allowed' => true, 'limit' => 0, 'remaining' => 0, 'reset' => $now];
         }
@@ -16,13 +32,16 @@ final class ApiRateLimiter
 
         $file = $directory . '/' . hash('sha256', $key) . '.json';
         $handle = @fopen($file, 'c+');
+
         if ($handle === false) {
             Logger::error('Rate limit file cannot be opened', ['file' => $file]);
             return ['allowed' => true, 'limit' => $limit, 'remaining' => $limit, 'reset' => $now + $window];
         }
 
         flock($handle, LOCK_EX);
-        $state = json_decode((string) stream_get_contents($handle), true);
+
+        $raw = stream_get_contents($handle);
+        $state = json_decode((string) $raw, true);
         if (!is_array($state) || !isset($state['start'], $state['count'])) {
             $state = ['start' => $now, 'count' => 0];
         }
@@ -45,7 +64,12 @@ final class ApiRateLimiter
         flock($handle, LOCK_UN);
         fclose($handle);
 
-        return compact('allowed', 'limit', 'remaining', 'reset');
+        return [
+            'allowed'   => $allowed,
+            'limit'     => $limit,
+            'remaining' => $remaining,
+            'reset'     => $reset,
+        ];
     }
 
     public static function enforce(string $key, int $limit, int $window): array
@@ -60,11 +84,20 @@ final class ApiRateLimiter
             $retryAfter = max(1, $result['reset'] - time());
             ApiResponse::tooManyRequests(
                 $retryAfter,
-                'Batas ' . $result['limit'] . ' permintaan per ' . $window
-                . ' detik terlampaui. Coba lagi dalam ' . $retryAfter . ' detik.'
+                'Batas ' . $result['limit'] . ' permintaan per '
+                . $window . ' detik terlampaui. Coba lagi dalam '
+                . $retryAfter . ' detik.'
             );
         }
 
         return $result;
+    }
+
+    public static function reset(string $key): void
+    {
+        $file = self::directory() . '/' . hash('sha256', $key) . '.json';
+        if (is_file($file)) {
+            @unlink($file);
+        }
     }
 }
